@@ -10,7 +10,7 @@ class TestCopyStatic(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.source = Path(temp.name) / "static"
-        self.output = Path(temp.name) / "public"
+        self.output = Path(temp.name) / "docs"
         self.source.mkdir()
 
     def test_copies_nested_files_and_empty_directories(self):
@@ -64,7 +64,7 @@ class TestGeneratePage(unittest.TestCase):
             root = Path(temp)
             source = root / "index.md"
             template = root / "template.html"
-            destination = root / "public/blog/index.html"
+            destination = root / "docs/blog/index.html"
             source.write_text("# Café\n\nA **short** post.", encoding="utf-8")
             template.write_text(
                 "<title>{{ Title }}</title><article>{{ Content }}</article>",
@@ -87,7 +87,7 @@ class TestGeneratePagesRecursive(unittest.TestCase):
         root = Path(temp.name)
         self.content = root / "content"
         self.content.mkdir()
-        self.output = root / "public"
+        self.output = root / "docs"
         self.template = root / "template.html"
         self.template.write_text("<title>{{ Title }}</title>{{ Content }}", encoding="utf-8")
 
@@ -126,6 +126,31 @@ class TestGeneratePagesRecursive(unittest.TestCase):
             {path.name for path in self.output.iterdir()}, {"index.css", "post.html"}
         )
         self.assertEqual(stylesheet.read_text(encoding="utf-8"), "body {}")
+
+    def test_nested_page_uses_basepath_for_local_urls_only(self):
+        source = self.content / "blog/post/index.md"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "# Post\n\n[Home](/) [Contact](/contact) ![Fox](/images/fox.png) "
+            "[Source](https://example.com/) [Next](next.html)",
+            encoding="utf-8",
+        )
+        self.template.write_text(
+            '<link href="/index.css" rel="stylesheet">{{ Content }}', encoding="utf-8"
+        )
+
+        for basepath in ("/", "/project/"):
+            with self.subTest(basepath=basepath):
+                generate_pages_recursive(
+                    self.content, self.template, self.output, basepath
+                )
+                page = (self.output / "blog/post/index.html").read_text(encoding="utf-8")
+                self.assertIn(f'href="{basepath}index.css"', page)
+                self.assertIn(f'href="{basepath}"', page)
+                self.assertIn(f'href="{basepath}contact"', page)
+                self.assertIn(f'src="{basepath}images/fox.png"', page)
+                self.assertIn('href="https://example.com/"', page)
+                self.assertIn('href="next.html"', page)
 
 
 if __name__ == "__main__":
