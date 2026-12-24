@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from main import copy_static, generate_page
+from main import copy_static, generate_page, generate_pages_recursive
 
 
 class TestCopyStatic(unittest.TestCase):
@@ -78,6 +78,54 @@ class TestGeneratePage(unittest.TestCase):
                 "<title>Café</title><article><div><h1>Café</h1>"
                 "<p>A <b>short</b> post.</p></div></article>",
             )
+
+
+class TestGeneratePagesRecursive(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.content = root / "content"
+        self.content.mkdir()
+        self.output = root / "public"
+        self.template = root / "template.html"
+        self.template.write_text("<title>{{ Title }}</title>{{ Content }}", encoding="utf-8")
+
+    def test_preserves_paths_and_uses_same_template_for_each_page(self):
+        pages = {
+            "index.md": "Home",
+            "blog/post/index.md": "Post",
+            "blog/post/part.two.md": "Part two",
+            "contact/index.md": "Contact",
+        }
+        for path, title in pages.items():
+            source = self.content / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(f"# {title}", encoding="utf-8")
+
+        generate_pages_recursive(self.content, self.template, self.output)
+
+        for path, title in pages.items():
+            with self.subTest(path=path):
+                page = (self.output / path).with_suffix(".html")
+                self.assertEqual(
+                    page.read_text(encoding="utf-8"),
+                    f"<title>{title}</title><div><h1>{title}</h1></div>",
+                )
+
+    def test_ignores_non_markdown_files_and_preserves_static_assets(self):
+        self.output.mkdir()
+        stylesheet = self.output / "index.css"
+        stylesheet.write_text("body {}", encoding="utf-8")
+        (self.content / "notes.txt").write_text("No title", encoding="utf-8")
+        (self.content / "post.md").write_text("# Post", encoding="utf-8")
+
+        generate_pages_recursive(self.content, self.template, self.output)
+
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()}, {"index.css", "post.html"}
+        )
+        self.assertEqual(stylesheet.read_text(encoding="utf-8"), "body {}")
 
 
 if __name__ == "__main__":
